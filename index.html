@@ -1,0 +1,330 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="ยืดเหยียด">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="theme-color" content="#f5f4f0" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#151715" media="(prefers-color-scheme: dark)">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-180.png">
+<title>ยืดเหยียด</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f5f4f0; --card: #fff; --text: #1d211e; --muted: #6a716c;
+    --line: #dfe1dc; --accent: #1f7a55; --on-accent: #fff; --danger: #b3372b;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #151715; --card: #202421; --text: #eef1ee; --muted: #9aa39c;
+      --line: #343a36; --accent: #5cc998; --on-accent: #0c2117; --danger: #ff8a7d;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 17px/1.45 -apple-system, system-ui, sans-serif;
+    -webkit-text-size-adjust: 100%;
+  }
+  main {
+    max-width: 480px; margin: 0 auto;
+    padding: calc(env(safe-area-inset-top) + 24px) 20px calc(env(safe-area-inset-bottom) + 32px);
+  }
+  button {
+    font: inherit; font-weight: 600; color: inherit; border: 0; background: none;
+    min-height: 44px; padding: 0 16px; border-radius: 12px; cursor: pointer;
+    touch-action: manipulation; -webkit-tap-highlight-color: transparent;
+  }
+  button:active { opacity: .6; }
+  .primary { background: var(--accent); color: var(--on-accent); }
+  .plain { color: var(--accent); }
+  .muted { color: var(--muted); font-size: 15px; }
+  .week { display: flex; justify-content: space-between; align-items: center; }
+  .week button { margin-right: -16px; }
+  .total { font-size: 52px; font-weight: 700; line-height: 1.15; font-variant-numeric: tabular-nums; }
+  .bar { height: 12px; border-radius: 6px; background: var(--line); overflow: hidden; margin: 12px 0 8px; }
+  .bar div { height: 100%; width: 0; background: var(--accent); transition: width .3s; }
+  ul { list-style: none; margin: 28px 0 16px; padding: 0; }
+  li {
+    display: flex; align-items: center; gap: 8px; background: var(--card);
+    border-radius: 16px; padding: 12px 14px 12px 0; margin-bottom: 10px;
+  }
+  .pose { flex: 1; min-width: 0; text-align: left; font-weight: 400; padding: 4px 0 4px 16px; }
+  .pose strong { display: block; overflow-wrap: anywhere; }
+  .empty { text-align: center; color: var(--muted); padding: 24px 0; }
+  .add { width: 100%; border: 1.5px dashed var(--line); color: var(--accent); min-height: 52px; }
+  dialog {
+    border: 0; border-radius: 20px; background: var(--card); color: var(--text);
+    width: min(400px, calc(100vw - 32px)); padding: 22px; margin-top: 12vh;
+  }
+  dialog::backdrop { background: rgb(0 0 0 / .45); }
+  h2 { margin: 0 0 16px; font-size: 20px; }
+  label { display: block; margin-bottom: 16px; font-size: 15px; color: var(--muted); }
+  input {
+    display: block; width: 100%; margin-top: 6px; padding: 12px; font: inherit; font-size: 17px;
+    color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 12px;
+  }
+  .row { display: flex; gap: 8px; }
+  .row .primary { flex: 1; }
+  .danger { color: var(--danger); width: 100%; margin-top: 8px; }
+  #timer {
+    position: fixed; inset: 0; background: var(--bg); display: flex; flex-direction: column;
+    align-items: center; justify-content: center; text-align: center; padding: 24px;
+  }
+  [hidden] { display: none !important; }
+  #timer.done { background: var(--accent); color: var(--on-accent); }
+  #timerName { font-size: 24px; font-weight: 600; overflow-wrap: anywhere; max-width: 100%; }
+  #count { font-size: 140px; font-weight: 700; line-height: 1.2; font-variant-numeric: tabular-nums; }
+  #timer .actions { display: flex; flex-direction: column; gap: 12px; width: min(280px, 100%); margin-top: 32px; }
+  #timer .actions button { min-height: 56px; border: 1.5px solid currentColor; }
+</style>
+</head>
+<body>
+<main>
+  <div class="week">
+    <span class="muted" id="range"></span>
+    <button class="plain" id="editGoal">ตั้งเป้า</button>
+  </div>
+  <div class="total" id="total"></div>
+  <div class="bar"><div id="fill"></div></div>
+  <div class="muted" id="status"></div>
+  <ul id="poses"></ul>
+  <button class="add" id="addPose">+ เพิ่มท่า</button>
+</main>
+
+<dialog id="poseDialog">
+  <form id="poseForm">
+    <h2 id="poseTitle"></h2>
+    <label>ชื่อท่า<input id="poseName" required maxlength="60" autocomplete="off"></label>
+    <label>เวลาต่อเซท (วินาที)<input id="poseSec" type="number" inputmode="numeric" min="1" max="3600" step="1" required></label>
+    <div class="row">
+      <button type="button" data-close>ยกเลิก</button>
+      <button class="primary">บันทึก</button>
+    </div>
+    <button type="button" class="danger" id="deletePose">ลบท่านี้</button>
+  </form>
+</dialog>
+
+<dialog id="goalDialog">
+  <form id="goalForm">
+    <h2>เป้าหมายรวมต่ออาทิตย์</h2>
+    <label>นาที (จันทร์–อาทิตย์)<input id="goalMin" type="number" inputmode="numeric" min="1" max="10080" step="1" required></label>
+    <div class="row">
+      <button type="button" data-close>ยกเลิก</button>
+      <button class="primary">บันทึก</button>
+    </div>
+  </form>
+</dialog>
+
+<div id="timer" hidden>
+  <div id="timerName"></div>
+  <div id="count"></div>
+  <div id="timerNote"></div>
+  <div class="actions">
+    <button id="again">อีกเซท</button>
+    <button id="stop"></button>
+  </div>
+</div>
+
+<script>
+const KEY = 'stretch-timer';
+const $ = id => document.getElementById(id);
+
+// log entries keep their own seconds, so editing or deleting a pose never changes past totals.
+const state = Object.assign(
+  { goalSec: 300, poses: [], log: [] },
+  JSON.parse(localStorage.getItem(KEY) || '{}')
+);
+const save = () => localStorage.setItem(KEY, JSON.stringify(state));
+
+const clock = s => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+
+function weekBounds(now = new Date()) {
+  const start = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  start.setDate(start.getDate() - (start.getDay() + 6) % 7); // back to Monday
+  const end = new Date(start);
+  end.setDate(end.getDate() + 7);
+  return [start, end];
+}
+
+function render() {
+  const [start, end] = weekBounds();
+  const week = state.log.filter(e => e.at >= start.getTime() && e.at < end.getTime());
+  const total = week.reduce((sum, e) => sum + e.sec, 0);
+
+  const sunday = new Date(end);
+  sunday.setDate(sunday.getDate() - 1);
+  const day = d => d.toLocaleDateString('th-TH', { weekday: 'short', day: 'numeric', month: 'short' });
+  $('range').textContent = `${day(start)} – ${day(sunday)}`;
+  $('total').textContent = clock(total);
+  $('fill').style.width = Math.min(100, total / state.goalSec * 100) + '%';
+  $('status').textContent = total >= state.goalSec
+    ? `ครบเป้า ${state.goalSec / 60} นาทีแล้ว`
+    : `เป้า ${state.goalSec / 60} นาที เหลืออีก ${clock(state.goalSec - total)}`;
+
+  const list = $('poses');
+  list.replaceChildren();
+  if (!state.poses.length) {
+    const li = document.createElement('div');
+    li.className = 'empty';
+    li.textContent = 'ยังไม่มีท่า กดเพิ่มท่าแรกได้เลย';
+    list.append(li);
+  }
+  for (const pose of state.poses) {
+    const sets = week.filter(e => e.pose === pose.id);
+    const li = document.createElement('li');
+
+    const info = document.createElement('button');
+    info.className = 'pose';
+    info.setAttribute('aria-label', `แก้ไข ${pose.name}`);
+    const name = document.createElement('strong');
+    name.textContent = pose.name;
+    const detail = document.createElement('span');
+    detail.className = 'muted';
+    detail.textContent = `${pose.sec} วินาที · อาทิตย์นี้ ${sets.length} เซท (${clock(sets.reduce((s, e) => s + e.sec, 0))})`;
+    info.append(name, detail);
+    info.onclick = () => openPose(pose);
+
+    const go = document.createElement('button');
+    go.className = 'primary';
+    go.textContent = 'เริ่ม';
+    go.setAttribute('aria-label', `เริ่ม ${pose.name}`);
+    go.onclick = () => startTimer(pose);
+
+    li.append(info, go);
+    list.append(li);
+  }
+}
+
+/* ---- editing ---- */
+let editing = null;
+function openPose(pose) {
+  editing = pose;
+  $('poseTitle').textContent = pose ? 'แก้ไขท่า' : 'เพิ่มท่า';
+  $('poseName').value = pose ? pose.name : '';
+  $('poseSec').value = pose ? pose.sec : 35;
+  $('deletePose').hidden = !pose;
+  $('poseDialog').showModal();
+}
+$('addPose').onclick = () => openPose(null);
+$('poseForm').onsubmit = e => {
+  e.preventDefault();
+  const name = $('poseName').value.trim();
+  if (!name) return $('poseName').focus();
+  const sec = Number($('poseSec').value);
+  if (editing) Object.assign(editing, { name, sec });
+  else state.poses.push({ id: Date.now().toString(36), name, sec });
+  save();
+  $('poseDialog').close();
+  render();
+};
+$('deletePose').onclick = () => {
+  if (!confirm(`ลบ "${editing.name}"? เวลาที่ยืดไปแล้วยังนับรวมอยู่`)) return;
+  state.poses = state.poses.filter(p => p !== editing);
+  save();
+  $('poseDialog').close();
+  render();
+};
+$('editGoal').onclick = () => {
+  $('goalMin').value = state.goalSec / 60;
+  $('goalDialog').showModal();
+};
+$('goalForm').onsubmit = e => {
+  e.preventDefault();
+  state.goalSec = Number($('goalMin').value) * 60;
+  save();
+  $('goalDialog').close();
+  render();
+};
+document.querySelectorAll('[data-close]').forEach(b => b.onclick = () => b.closest('dialog').close());
+
+/* ---- timer ---- */
+let run = null, ticker = null, audio = null, wakeLock = null;
+
+async function keepAwake() {
+  try { wakeLock = await navigator.wakeLock.request('screen'); } catch { wakeLock = null; }
+  if (!run) letSleep();
+}
+function letSleep() {
+  if (wakeLock) wakeLock.release().catch(() => {});
+  wakeLock = null;
+}
+
+function beep() {
+  if (!audio) return;
+  for (let i = 0; i < 3; i++) {
+    const osc = audio.createOscillator(), gain = audio.createGain();
+    const t = audio.currentTime + i * 0.3;
+    osc.frequency.value = 880;
+    gain.gain.setValueAtTime(0.4, t);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.22);
+    osc.connect(gain).connect(audio.destination);
+    osc.start(t);
+    osc.stop(t + 0.23);
+  }
+}
+
+function startTimer(pose) {
+  // iOS only allows sound if the audio context is unlocked inside a tap.
+  const Ctx = window.AudioContext || window.webkitAudioContext;
+  if (Ctx) { audio = audio || new Ctx(); audio.resume().catch(() => {}); }
+
+  clearInterval(ticker);
+  run = { pose, sec: pose.sec, endAt: Date.now() + pose.sec * 1000 };
+  $('timerName').textContent = pose.name;
+  $('timerNote').textContent = '';
+  $('timer').className = '';
+  $('again').hidden = true;
+  $('stop').textContent = 'ยกเลิกเซทนี้';
+  $('timer').hidden = false;
+  keepAwake();
+  tick();
+  ticker = setInterval(tick, 100);
+}
+
+// Uses the end time rather than counting ticks, so it stays right if iOS pauses the page.
+function tick() {
+  if (!run) return;
+  const left = Math.max(0, Math.ceil((run.endAt - Date.now()) / 1000));
+  $('count').textContent = left;
+  if (left > 0) return;
+
+  clearInterval(ticker);
+  state.log.push({ pose: run.pose.id, sec: run.sec, at: run.endAt });
+  save();
+  const finished = run;
+  run = null;
+  letSleep();
+  beep();
+  render();
+  $('count').textContent = 'ครบ';
+  $('timerNote').textContent = `+${finished.sec} วินาที · ${$('status').textContent}`;
+  $('timer').className = 'done';
+  $('again').hidden = false;
+  $('again').onclick = () => startTimer(finished.pose);
+  $('stop').textContent = 'กลับหน้าหลัก';
+}
+
+$('stop').onclick = () => {
+  clearInterval(ticker);
+  run = null;
+  letSleep();
+  $('timer').hidden = true;
+  render();
+};
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible') return;
+  if (run) { keepAwake(); tick(); }
+  render(); // may be a new week since the app was last open
+});
+
+render();
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
+</script>
+</body>
+</html>
