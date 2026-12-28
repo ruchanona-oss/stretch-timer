@@ -78,6 +78,25 @@
   #count { font-size: 140px; font-weight: 700; line-height: 1.2; font-variant-numeric: tabular-nums; }
   #timer .actions { display: flex; flex-direction: column; gap: 12px; width: min(280px, 100%); margin-top: 32px; }
   #timer .actions button { min-height: 56px; border: 1.5px solid currentColor; }
+  .rest-card { margin-top:12px; padding:16px; border-radius:16px; background:var(--card); }
+  .rest-card header { display:flex; justify-content:space-between; align-items:center; font-weight:600; }
+  #restValue { color:var(--accent); font-variant-numeric:tabular-nums; }
+  .picker { position:relative; display:grid; grid-template-columns:1fr 1fr; margin-top:10px; }
+  .picker::before { content:""; position:absolute; inset:44px 0; border-radius:10px; background:var(--line); opacity:.65; }
+  .dial { position:relative; }
+  .dial b { position:absolute; top:44px; left:52%; line-height:44px; font-weight:500; font-size:16px; pointer-events:none; }
+  .wheel { height:132px; overflow-y:auto; overscroll-behavior:contain; scroll-snap-type:y mandatory;
+    scrollbar-width:none; -webkit-user-select:none; user-select:none; cursor:pointer;
+    -webkit-mask-image:linear-gradient(transparent,#000 36%,#000 64%,transparent);
+    mask-image:linear-gradient(transparent,#000 36%,#000 64%,transparent); }
+  .wheel::-webkit-scrollbar { display:none; }
+  .wheel::before,.wheel::after { content:""; display:block; height:44px; }
+  .wheel span { display:block; padding-right:55%; height:44px; text-align:right; scroll-snap-align:center;
+    font-size:24px; font-variant-numeric:tabular-nums; line-height:44px; }
+  #timer.rest #count { font-size:min(26vw,120px); color:var(--accent); }
+  #timer.done #count { font-size:min(32vw,125px); }
+  #timerNote { overflow-wrap:anywhere; max-height:15vh; overflow:auto; }
+  #timerName { max-height:24vh; overflow:auto; }
 </style>
 </head>
 <body>
@@ -88,6 +107,13 @@
   <button class="add" id="addPose">+ เพิ่มท่า</button>
   <button id="testSound" style="color:var(--accent);margin-top:10px">♫ ทดสอบเสียง</button>
   <div class="muted" role="status" id="soundStatus"></div>
+  <section class="rest-card" aria-label="เวลาพักระหว่างเซ็ต">
+    <header>เวลาพักระหว่างเซ็ต <output id="restValue"></output></header>
+    <div class="picker">
+      <div class="dial"><div id="minutes" class="wheel" tabindex="0" role="spinbutton" aria-label="นาที" aria-valuemin="0" aria-valuemax="59"></div><b>นาที</b></div>
+      <div class="dial"><div id="seconds" class="wheel" tabindex="0" role="spinbutton" aria-label="วินาที" aria-valuemin="0" aria-valuemax="59"></div><b>วินาที</b></div>
+    </div>
+  </section>
 </main>
 
 <dialog id="poseDialog">
@@ -110,7 +136,7 @@
   <div id="timerNote"></div>
   <div id="soundError" role="status"></div>
   <div class="actions">
-    <button id="again">อีกเซท</button>
+    <button id="again">อีกเซ็ต</button>
     <button id="stop"></button>
   </div>
 </div>
@@ -237,6 +263,44 @@ $('deletePose').onclick = () => {
 };
 document.querySelectorAll('[data-close]').forEach(b => b.onclick = () => b.closest('dialog').close());
 
+/* ---- rest picker ---- */
+const initialRest = state.restSec ?? 30;
+const rowHeight = 44;
+function dialValue(wheel) {
+  return Math.max(0, Math.min(59, Math.round(wheel.scrollTop / rowHeight)));
+}
+function readRest() {
+  const m = dialValue($('minutes')), s = dialValue($('seconds'));
+  const value = m * 60 + s;
+  $('minutes').setAttribute('aria-valuenow', m);
+  $('seconds').setAttribute('aria-valuenow', s);
+  $('restValue').textContent = value ? clock(value) : 'ไม่พัก';
+  if (state.restSec !== value) { state.restSec = value; save(); }
+  return value;
+}
+function setupWheel(wheel, initial) {
+  for (let i=0; i<60; i++) {
+    const row = document.createElement('span');
+    row.textContent = String(i).padStart(2, '0');
+    row.setAttribute('aria-hidden','true');
+    row.onclick = () => { wheel.scrollTop = i * rowHeight; readRest(); };
+    wheel.append(row);
+  }
+  wheel.scrollTop = initial * rowHeight;
+  wheel.onscroll = readRest;
+  wheel.onkeydown = e => {
+    const v = dialValue(wheel);
+    const keys = { ArrowUp:v+1, ArrowDown:v-1, Home:0, End:59 };
+    if (!Object.hasOwn(keys,e.key)) return;
+    e.preventDefault();
+    wheel.scrollTop = Math.max(0,Math.min(59,keys[e.key])) * rowHeight;
+    readRest();
+  };
+}
+setupWheel($('minutes'), Math.floor(initialRest/60));
+setupWheel($('seconds'), initialRest%60);
+readRest();
+
 /* ---- timer ---- */
 let run = null, ticker = null, audio = null, wakeLock = null;
 
@@ -265,8 +329,8 @@ function beep() {
 
 // Start the media element directly in the tap handler. The start cue and
 // final beeps share a timeline, so the alarm needs no second play gesture.
-function alarmFile(seconds) {
-  const rate = 8000, size = rate * (seconds + 1.2) | 0;
+function alarmFile(seconds, rest) {
+  const rate = 8000, size = rate * (seconds + rest + 1.2) | 0;
   const bytes = new Uint8Array(44 + size);
   const header = new DataView(bytes.buffer);
   const word = (i, v) => header.setUint16(i, v, true);
@@ -283,7 +347,12 @@ function alarmFile(seconds) {
     }
   }
   if (seconds) tone(0, 620, .09, 55);
-  for (let i=0; i<3; i++) tone(seconds+i*.4, 940, .28, 108);
+  // Both cues play from one tap even when the browser restricts autoplay.
+  const spacing = rest === 1 ? .25 : .4;
+  for (let i=0; i<3; i++) {
+    tone(seconds+i*spacing, 940, rest === 1 ? .17 : .28, 108);
+    if (rest) tone(seconds+rest+i*.4, 1160, .28, 108);
+  }
   return URL.createObjectURL(new Blob([bytes],{type:'audio/wav'}));
 }
 let track;
@@ -294,7 +363,7 @@ function silence() {
   old.pause();
   URL.revokeObjectURL(old.src);
 }
-function playAlarm(seconds) {
+function playAlarm(seconds, rest = 0) {
   silence();
   $('soundError').textContent = $('soundStatus').textContent = '';
   try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch {}
@@ -309,7 +378,7 @@ function playAlarm(seconds) {
     if (!seconds) beep();
   }
   try {
-    const current = track = new Audio(alarmFile(seconds));
+    const current = track = new Audio(alarmFile(seconds, rest));
     current.onended = () => { if (track === current) silence(); };
     current.onerror = () => { if (track === current) fallback(); };
     current.play().catch(() => { if (track === current) fallback(); });
@@ -317,16 +386,25 @@ function playAlarm(seconds) {
 }
 $('testSound').onclick = () => { if (!run) playAlarm(0); };
 
+function ensureCue(offset) {
+  if (!track || track.paused || track.currentTime < offset - .5) {
+    silence();
+    beep();
+  }
+}
+
 function startTimer(pose) {
-  playAlarm(pose.sec);
+  const rest = readRest();
+  playAlarm(pose.sec, rest);
   document.querySelector('main').inert = true;
   clearInterval(ticker);
-  run = { pose, sec: pose.sec, endAt: Date.now() + pose.sec * 1000 };
+  run = { pose, rest, resting:false, sec: pose.sec, endAt: Date.now() + pose.sec * 1000 };
   $('timerName').textContent = pose.name;
   $('timerNote').textContent = '';
   $('timer').className = '';
   $('again').hidden = true;
-  $('stop').textContent = 'ยกเลิกเซทนี้';
+  $('stop').hidden = false;
+  $('stop').textContent = 'ยกเลิกเซ็ตนี้';
   $('timer').hidden = false;
   keepAwake();
   tick();
@@ -336,22 +414,37 @@ function startTimer(pose) {
 // Uses the end time rather than counting ticks, so it stays right if iOS pauses the page.
 function tick() {
   if (!run) return;
-  const left = Math.max(0, Math.ceil((run.endAt - Date.now()) / 1000));
-  $('count').textContent = left;
-  if (left > 0) return;
-
+  const now = Date.now();
+  const restEnd = run.endAt + run.rest * 1000;
+  if (now < run.endAt && !run.resting) {
+    $('count').textContent = Math.ceil((run.endAt - now) / 1000);
+    return;
+  }
+  if (!run.resting) {
+    run.resting = true;
+    state.log.push({ pose: run.pose.id, sec: run.sec, at: run.endAt });
+    save();
+    render();
+    if (run.rest && now < restEnd) {
+      ensureCue(run.sec);
+      $('timerName').textContent = 'พักระหว่างเซ็ต';
+      $('timerNote').textContent = run.pose.name + ' · บันทึกแล้ว +' + run.sec + ' วินาที';
+      $('timer').className = 'rest';
+      $('stop').textContent = 'ข้ามเวลาพัก';
+    }
+  }
+  if (now < restEnd) {
+    $('count').textContent = clock(Math.ceil((restEnd - now) / 1000));
+    return;
+  }
   clearInterval(ticker);
-  state.log.push({ pose: run.pose.id, sec: run.sec, at: run.endAt });
-  save();
   const finished = run;
   run = null;
   letSleep();
-  if (!track || track.paused || track.currentTime < finished.sec - .5) {
-    silence();
-    beep();
-  }
-  render();
-  $('count').textContent = 'ครบ';
+  if (!finished.skipped) ensureCue(finished.sec + finished.rest);
+  $('timerName').textContent = finished.rest ? finished.pose.name + ' · พักครบแล้ว' : finished.pose.name;
+  $('stop').hidden = false;
+  $('count').textContent = finished.rest ? 'พร้อม' : 'ครบ';
   $('timerNote').textContent = `+${finished.sec} วินาที · ${goalText(finished.pose, sumSec(weekLog().filter(e => e.pose === finished.pose.id)))}`;
   $('timer').className = 'done';
   $('again').hidden = false;
@@ -360,6 +453,13 @@ function tick() {
 }
 
 $('stop').onclick = () => {
+  if (run?.resting) {
+    silence();
+    run.skipped = true;
+    run.rest = 0;
+    tick();
+    return;
+  }
   if (run) silence();
   document.querySelector('main').inert = false;
   clearInterval(ticker);
