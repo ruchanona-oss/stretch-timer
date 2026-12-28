@@ -41,14 +41,11 @@
   }
   button:active { opacity: .6; }
   .primary { background: var(--accent); color: var(--on-accent); }
-  .plain { color: var(--accent); }
   .muted { color: var(--muted); font-size: 15px; }
-  .week { display: flex; justify-content: space-between; align-items: center; }
-  .week button { margin-right: -16px; }
-  .total { font-size: 52px; font-weight: 700; line-height: 1.15; font-variant-numeric: tabular-nums; }
-  .bar { height: 12px; border-radius: 6px; background: var(--line); overflow: hidden; margin: 12px 0 8px; }
-  .bar div { height: 100%; width: 0; background: var(--accent); transition: width .3s; }
-  ul { list-style: none; margin: 28px 0 16px; padding: 0; }
+  .total { font-size: 28px; font-weight: 700; margin-top: 4px; }
+  .bar { display: block; height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; margin: 8px 0 6px; }
+  .bar span { display: block; height: 100%; background: var(--accent); }
+  ul { list-style: none; margin: 20px 0 16px; padding: 0; }
   li {
     display: flex; align-items: center; gap: 8px; background: var(--card);
     border-radius: 16px; padding: 12px 14px 12px 0; margin-bottom: 10px;
@@ -85,13 +82,8 @@
 </head>
 <body>
 <main>
-  <div class="week">
-    <span class="muted" id="range"></span>
-    <button class="plain" id="editGoal">ตั้งเป้า</button>
-  </div>
-  <div class="total" id="total"></div>
-  <div class="bar"><div id="fill"></div></div>
-  <div class="muted" id="status"></div>
+  <div class="muted" id="range"></div>
+  <div class="total" id="summary"></div>
   <ul id="poses"></ul>
   <button class="add" id="addPose">+ เพิ่มท่า</button>
 </main>
@@ -101,22 +93,12 @@
     <h2 id="poseTitle"></h2>
     <label>ชื่อท่า<input id="poseName" required maxlength="60" autocomplete="off"></label>
     <label>เวลาต่อเซท (วินาที)<input id="poseSec" type="number" inputmode="numeric" min="1" max="3600" step="1" required></label>
+    <label>เป้าหมายของท่านี้ต่ออาทิตย์ (นาที)<input id="poseGoal" type="number" inputmode="numeric" min="1" max="10080" step="1" required></label>
     <div class="row">
       <button type="button" data-close>ยกเลิก</button>
       <button class="primary">บันทึก</button>
     </div>
     <button type="button" class="danger" id="deletePose">ลบท่านี้</button>
-  </form>
-</dialog>
-
-<dialog id="goalDialog">
-  <form id="goalForm">
-    <h2>เป้าหมายรวมต่ออาทิตย์</h2>
-    <label>นาที (จันทร์–อาทิตย์)<input id="goalMin" type="number" inputmode="numeric" min="1" max="10080" step="1" required></label>
-    <div class="row">
-      <button type="button" data-close>ยกเลิก</button>
-      <button class="primary">บันทึก</button>
-    </div>
   </form>
 </dialog>
 
@@ -134,11 +116,14 @@
 const KEY = 'stretch-timer';
 const $ = id => document.getElementById(id);
 
-// log entries keep their own seconds, so editing or deleting a pose never changes past totals.
+// log entries keep their own seconds, so editing a pose never changes past totals.
 const state = Object.assign(
-  { goalSec: 300, poses: [], log: [] },
+  { poses: [], log: [] },
   JSON.parse(localStorage.getItem(KEY) || '{}')
 );
+// Data saved before goals were per pose had one shared goal.
+for (const p of state.poses) p.goalSec ??= state.goalSec ?? 300;
+delete state.goalSec;
 const save = () => localStorage.setItem(KEY, JSON.stringify(state));
 
 const clock = s => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
@@ -151,20 +136,27 @@ function weekBounds(now = new Date()) {
   return [start, end];
 }
 
+function weekLog() {
+  const [start, end] = weekBounds();
+  return state.log.filter(e => e.at >= start.getTime() && e.at < end.getTime());
+}
+const sumSec = entries => entries.reduce((sum, e) => sum + e.sec, 0);
+const goalText = (pose, total) => total >= pose.goalSec
+  ? `ครบเป้า ${pose.goalSec / 60} นาทีแล้ว`
+  : `เหลืออีก ${clock(pose.goalSec - total)}`;
+
 function render() {
   const [start, end] = weekBounds();
-  const week = state.log.filter(e => e.at >= start.getTime() && e.at < end.getTime());
-  const total = week.reduce((sum, e) => sum + e.sec, 0);
+  const week = weekLog();
+  const totalOf = pose => sumSec(week.filter(e => e.pose === pose.id));
 
   const sunday = new Date(end);
   sunday.setDate(sunday.getDate() - 1);
   const day = d => d.toLocaleDateString('th-TH', { weekday: 'short', day: 'numeric', month: 'short' });
   $('range').textContent = `${day(start)} – ${day(sunday)}`;
-  $('total').textContent = clock(total);
-  $('fill').style.width = Math.min(100, total / state.goalSec * 100) + '%';
-  $('status').textContent = total >= state.goalSec
-    ? `ครบเป้า ${state.goalSec / 60} นาทีแล้ว`
-    : `เป้า ${state.goalSec / 60} นาที เหลืออีก ${clock(state.goalSec - total)}`;
+  const reached = state.poses.filter(p => totalOf(p) >= p.goalSec).length;
+  $('summary').textContent = `ครบเป้า ${reached}/${state.poses.length} ท่า`;
+  $('summary').hidden = !state.poses.length;
 
   const list = $('poses');
   list.replaceChildren();
@@ -175,7 +167,7 @@ function render() {
     list.append(li);
   }
   for (const pose of state.poses) {
-    const sets = week.filter(e => e.pose === pose.id);
+    const total = totalOf(pose);
     const li = document.createElement('li');
 
     const info = document.createElement('button');
@@ -185,8 +177,16 @@ function render() {
     name.textContent = pose.name;
     const detail = document.createElement('span');
     detail.className = 'muted';
-    detail.textContent = `${pose.sec} วินาที · อาทิตย์นี้ ${sets.length} เซท (${clock(sets.reduce((s, e) => s + e.sec, 0))})`;
-    info.append(name, detail);
+    detail.textContent = `${clock(total)} / ${clock(pose.goalSec)} · ${goalText(pose, total)}`;
+    const bar = document.createElement('span');
+    bar.className = 'bar';
+    const fill = document.createElement('span');
+    fill.style.width = Math.min(100, total / pose.goalSec * 100) + '%';
+    bar.append(fill);
+    const perSet = document.createElement('span');
+    perSet.className = 'muted';
+    perSet.textContent = `เซทละ ${pose.sec} วินาที`;
+    info.append(name, detail, bar, perSet);
     info.onclick = () => openPose(pose);
 
     const go = document.createElement('button');
@@ -207,6 +207,7 @@ function openPose(pose) {
   $('poseTitle').textContent = pose ? 'แก้ไขท่า' : 'เพิ่มท่า';
   $('poseName').value = pose ? pose.name : '';
   $('poseSec').value = pose ? pose.sec : 35;
+  $('poseGoal').value = pose ? pose.goalSec / 60 : 5;
   $('deletePose').hidden = !pose;
   $('poseDialog').showModal();
 }
@@ -216,28 +217,19 @@ $('poseForm').onsubmit = e => {
   const name = $('poseName').value.trim();
   if (!name) return $('poseName').focus();
   const sec = Number($('poseSec').value);
-  if (editing) Object.assign(editing, { name, sec });
-  else state.poses.push({ id: Date.now().toString(36), name, sec });
+  const goalSec = Number($('poseGoal').value) * 60;
+  if (editing) Object.assign(editing, { name, sec, goalSec });
+  else state.poses.push({ id: Date.now().toString(36), name, sec, goalSec });
   save();
   $('poseDialog').close();
   render();
 };
 $('deletePose').onclick = () => {
-  if (!confirm(`ลบ "${editing.name}"? เวลาที่ยืดไปแล้วยังนับรวมอยู่`)) return;
+  if (!confirm(`ลบ "${editing.name}"พร้อมเวลาที่ยืดไว้?`)) return;
   state.poses = state.poses.filter(p => p !== editing);
+  state.log = state.log.filter(e => e.pose !== editing.id);
   save();
   $('poseDialog').close();
-  render();
-};
-$('editGoal').onclick = () => {
-  $('goalMin').value = state.goalSec / 60;
-  $('goalDialog').showModal();
-};
-$('goalForm').onsubmit = e => {
-  e.preventDefault();
-  state.goalSec = Number($('goalMin').value) * 60;
-  save();
-  $('goalDialog').close();
   render();
 };
 document.querySelectorAll('[data-close]').forEach(b => b.onclick = () => b.closest('dialog').close());
@@ -302,7 +294,7 @@ function tick() {
   beep();
   render();
   $('count').textContent = 'ครบ';
-  $('timerNote').textContent = `+${finished.sec} วินาที · ${$('status').textContent}`;
+  $('timerNote').textContent = `+${finished.sec} วินาที · ${goalText(finished.pose, sumSec(weekLog().filter(e => e.pose === finished.pose.id)))}`;
   $('timer').className = 'done';
   $('again').hidden = false;
   $('again').onclick = () => startTimer(finished.pose);
