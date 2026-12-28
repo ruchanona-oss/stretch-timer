@@ -97,11 +97,30 @@
   #timer.done #count { font-size:min(32vw,125px); }
   #timerNote { overflow-wrap:anywhere; max-height:15vh; overflow:auto; }
   #timerName { max-height:24vh; overflow:auto; }
+  body { --pink:#b62965; --green:#1f7a55; }
+  @media (prefers-color-scheme:dark) {
+    body { --pink:#ff94bd; --green:#5cc998; }
+  }
+  body[data-mode="stretch"] { --accent:var(--pink); }
+  .tabs { display:flex; gap:8px; margin:14px 0 18px; }
+  .tabs button { flex:1; color:var(--tab); background:var(--card); border:1px solid var(--tab); }
+  #stretchTab { --tab:var(--pink); }
+  #strengthTab { --tab:var(--green); }
+  .tabs button[aria-pressed="true"] { color:var(--on-accent); background:var(--tab); }
+  select { width:100%; margin:6px 0 0; padding:10px; font:inherit; font-size:17px; color:var(--text);
+    border:1px solid var(--line); background:var(--bg); border-radius:12px; min-height:46px; }
+  #timer.manual #count { font-size:min(24vw,105px); color:var(--accent); margin:14px 0; }
+  #timer .actions #finishSet { border:none; }
+  dialog { max-height:80dvh; overflow:auto; margin:auto; }
 </style>
 </head>
 <body>
 <main>
   <div class="muted" id="range"></div>
+  <div class="tabs" role="group" aria-label="ประเภทการฝึก">
+    <button id="stretchTab">Stretch</button>
+    <button id="strengthTab">Strength</button>
+  </div>
   <div class="total" id="summary"></div>
   <ul id="poses"></ul>
   <button class="add" id="addPose">+ เพิ่มท่า</button>
@@ -120,8 +139,14 @@
   <form id="poseForm">
     <h2 id="poseTitle"></h2>
     <label>ชื่อท่า<input id="poseName" required maxlength="60" autocomplete="off"></label>
-    <label>เวลาต่อเซท (วินาที)<input id="poseSec" type="number" inputmode="numeric" min="1" max="3600" step="1" required></label>
-    <label>เป้าหมายของท่านี้ต่ออาทิตย์ (นาที)<input id="poseGoal" type="number" inputmode="numeric" min="1" max="10080" step="1" required></label>
+    <label id="modeLabel">วิธีนับเซ็ต
+      <select id="setMode">
+        <option value="manual">นับเซ็ต · กดจบเอง</option>
+        <option value="timed">จับเวลาถอยหลัง</option>
+      </select>
+    </label>
+    <label id="timeLabel">เวลาต่อเซ็ต (วินาที)<input id="poseSec" type="number" inputmode="numeric" min="1" max="3600" step="1" required></label>
+    <label><span id="goalLabel"></span><input id="poseGoal" type="number" inputmode="numeric" min="1" max="10080" step="1" required></label>
     <div class="row">
       <button type="button" data-close>ยกเลิก</button>
       <button class="primary">บันทึก</button>
@@ -136,6 +161,7 @@
   <div id="timerNote"></div>
   <div id="soundError" role="status"></div>
   <div class="actions">
+    <button id="finishSet" class="primary" hidden>จบเซ็ตนี้</button>
     <button id="again">อีกเซ็ต</button>
     <button id="stop"></button>
   </div>
@@ -151,7 +177,19 @@ const state = Object.assign(
   JSON.parse(localStorage.getItem(KEY) || '{}')
 );
 // Data saved before goals were per pose had one shared goal.
-for (const p of state.poses) p.goalSec ??= state.goalSec ?? 300;
+const isStrength = p => p.kind === 'strength';
+const target = p => isStrength(p) ? p.goalSets : p.goalSec;
+for (const p of state.poses) if (!isStrength(p)) p.goalSec ??= state.goalSec ?? 300;
+let strength = state.activeTab === 'strength';
+function chooseTab(value) {
+  if (run) return;
+  strength = value;
+  state.activeTab = value ? 'strength' : 'stretch';
+  save();
+  render();
+}
+$('stretchTab').onclick = () => chooseTab(false);
+$('strengthTab').onclick = () => chooseTab(true);
 delete state.goalSec;
 const save = () => localStorage.setItem(KEY, JSON.stringify(state));
 
@@ -170,32 +208,43 @@ function weekLog() {
   return state.log.filter(e => e.at >= start.getTime() && e.at < end.getTime());
 }
 const sumSec = entries => entries.reduce((sum, e) => sum + e.sec, 0);
-const goalText = (pose, total) => total >= pose.goalSec
+function progress(p, entries) {
+  const logs = entries.filter(e => e.pose === p.id);
+  return isStrength(p) ? logs.length : sumSec(logs);
+}
+const credit = p => isStrength(p) ? '+1 เซ็ต' : '+' + p.sec + ' วินาที';
+const goalText = (pose, total) => isStrength(pose)
+  ? (total >= pose.goalSets ? 'ครบเป้าแล้ว' : 'เหลืออีก ' + (pose.goalSets-total) + ' เซ็ต')
+  : total >= pose.goalSec
   ? `ครบเป้า ${pose.goalSec / 60} นาทีแล้ว`
   : `เหลืออีก ${clock(pose.goalSec - total)}`;
 
 function render() {
   const [start, end] = weekBounds();
   const week = weekLog();
-  const totalOf = pose => sumSec(week.filter(e => e.pose === pose.id));
+  const totalOf = pose => progress(pose, week);
+  const poses = state.poses.filter(p => isStrength(p) === strength);
+  document.body.setAttribute('data-mode', strength ? 'strength' : 'stretch');
+  $('stretchTab').setAttribute('aria-pressed', String(!strength));
+  $('strengthTab').setAttribute('aria-pressed', String(strength));
 
   const sunday = new Date(end);
   sunday.setDate(sunday.getDate() - 1);
   const day = d => d.toLocaleDateString('th-TH', { weekday: 'short', day: 'numeric', month: 'short' });
   $('range').textContent = `${day(start)} – ${day(sunday)}`;
-  const reached = state.poses.filter(p => totalOf(p) >= p.goalSec).length;
-  $('summary').textContent = `ครบเป้า ${reached}/${state.poses.length} ท่า`;
-  $('summary').hidden = !state.poses.length;
+  const reached = poses.filter(p => totalOf(p) >= target(p)).length;
+  $('summary').textContent = `ครบเป้า ${reached}/${poses.length} ท่า`;
+  $('summary').hidden = !poses.length;
 
   const list = $('poses');
   list.replaceChildren();
-  if (!state.poses.length) {
+  if (!poses.length) {
     const li = document.createElement('div');
     li.className = 'empty';
     li.textContent = 'ยังไม่มีท่า กดเพิ่มท่าแรกได้เลย';
     list.append(li);
   }
-  for (const pose of state.poses) {
+  for (const pose of poses) {
     const total = totalOf(pose);
     const li = document.createElement('li');
 
@@ -206,15 +255,17 @@ function render() {
     name.textContent = pose.name;
     const detail = document.createElement('span');
     detail.className = 'muted';
-    detail.textContent = `${clock(total)} / ${clock(pose.goalSec)} · ${goalText(pose, total)}`;
+    detail.textContent = strength
+      ? `${total} / ${pose.goalSets} เซ็ต · ${goalText(pose, total)}`
+      : `${clock(total)} / ${clock(pose.goalSec)} · ${goalText(pose, total)}`;
     const bar = document.createElement('span');
     bar.className = 'bar';
     const fill = document.createElement('span');
-    fill.style.width = Math.min(100, total / pose.goalSec * 100) + '%';
+    fill.style.width = Math.min(100, total / target(pose) * 100) + '%';
     bar.append(fill);
     const perSet = document.createElement('span');
     perSet.className = 'muted';
-    perSet.textContent = `เซทละ ${pose.sec} วินาที`;
+    perSet.textContent = pose.mode === 'manual' ? 'นับเซ็ต · กดจบเอง' : `เซ็ตละ ${pose.sec} วินาที`;
     info.append(name, detail, bar, perSet);
     info.onclick = () => openPose(pose);
 
@@ -231,12 +282,22 @@ function render() {
 
 /* ---- editing ---- */
 let editing = null;
+function syncMode() {
+  const manual = strength && $('setMode').value === 'manual';
+  $('timeLabel').hidden = manual;
+  $('poseSec').disabled = manual;
+}
+$('setMode').onchange = syncMode;
 function openPose(pose) {
   editing = pose;
   $('poseTitle').textContent = pose ? 'แก้ไขท่า' : 'เพิ่มท่า';
   $('poseName').value = pose ? pose.name : '';
-  $('poseSec').value = pose ? pose.sec : 35;
-  $('poseGoal').value = pose ? pose.goalSec / 60 : 5;
+  $('modeLabel').hidden = !strength;
+  $('setMode').value = strength ? pose?.mode ?? 'manual' : 'timed';
+  $('poseSec').value = pose?.sec || 35;
+  $('goalLabel').textContent = strength ? 'เป้าต่อสัปดาห์ (เซ็ต)' : 'เป้าต่อสัปดาห์ (นาที)';
+  $('poseGoal').value = strength ? pose?.goalSets ?? 3 : pose ? pose.goalSec / 60 : 5;
+  syncMode();
   $('deletePose').hidden = !pose;
   $('poseDialog').showModal();
 }
@@ -245,16 +306,19 @@ $('poseForm').onsubmit = e => {
   e.preventDefault();
   const name = $('poseName').value.trim();
   if (!name) return $('poseName').focus();
-  const sec = Number($('poseSec').value);
-  const goalSec = Number($('poseGoal').value) * 60;
-  if (editing) Object.assign(editing, { name, sec, goalSec });
-  else state.poses.push({ id: Date.now().toString(36), name, sec, goalSec });
+  const mode = strength ? $('setMode').value : 'timed';
+  const sec = mode === 'manual' ? 0 : Number($('poseSec').value);
+  const goal = Number($('poseGoal').value);
+  const fields = strength ? { name, kind:'strength', mode, sec, goalSets:goal }
+                          : { name, sec, goalSec:goal*60 };
+  if (editing) Object.assign(editing, fields);
+  else state.poses.push({ id:crypto.randomUUID(), ...fields });
   save();
   $('poseDialog').close();
   render();
 };
 $('deletePose').onclick = () => {
-  if (!confirm(`ลบ "${editing.name}"พร้อมเวลาที่ยืดไว้?`)) return;
+  if (!confirm(`ลบ "${editing.name}" พร้อมประวัติของท่านี้?`)) return;
   state.poses = state.poses.filter(p => p !== editing);
   state.log = state.log.filter(e => e.pose !== editing.id);
   save();
@@ -395,25 +459,44 @@ function ensureCue(offset) {
 
 function startTimer(pose) {
   const rest = readRest();
-  playAlarm(pose.sec, rest);
+  const manual = pose.mode === 'manual';
+  if (manual) {
+    silence();
+    $('soundError').textContent = '';
+  } else playAlarm(pose.sec, rest);
   document.querySelector('main').inert = true;
   clearInterval(ticker);
-  run = { pose, rest, resting:false, sec: pose.sec, endAt: Date.now() + pose.sec * 1000 };
+  run = { pose, rest, resting:false, sec: pose.sec, endAt: manual ? null : Date.now() + pose.sec * 1000 };
   $('timerName').textContent = pose.name;
   $('timerNote').textContent = '';
-  $('timer').className = '';
+  $('timer').className = manual ? 'manual' : '';
+  $('finishSet').hidden = !manual;
   $('again').hidden = true;
   $('stop').hidden = false;
   $('stop').textContent = 'ยกเลิกเซ็ตนี้';
   $('timer').hidden = false;
   keepAwake();
-  tick();
+  if (manual) {
+    $('count').textContent = 'เซ็ต ' + (progress(pose, weekLog()) + 1);
+    $('timerNote').textContent = 'เป้าสัปดาห์นี้ ' + pose.goalSets + ' เซ็ต';
+    return;
+  }
   ticker = setInterval(tick, 100);
+  tick();
 }
+
+$('finishSet').onclick = () => {
+  if (!run || run.endAt !== null) return;
+  $('finishSet').hidden = true;
+  playAlarm(0, run.rest);
+  run.endAt = Date.now();
+  ticker = setInterval(tick, 100);
+  tick();
+};
 
 // Uses the end time rather than counting ticks, so it stays right if iOS pauses the page.
 function tick() {
-  if (!run) return;
+  if (!run || run.endAt === null) return;
   const now = Date.now();
   const restEnd = run.endAt + run.rest * 1000;
   if (now < run.endAt && !run.resting) {
@@ -426,9 +509,9 @@ function tick() {
     save();
     render();
     if (run.rest && now < restEnd) {
-      ensureCue(run.sec);
+      if (run.sec) ensureCue(run.sec);
       $('timerName').textContent = 'พักระหว่างเซ็ต';
-      $('timerNote').textContent = run.pose.name + ' · บันทึกแล้ว +' + run.sec + ' วินาที';
+      $('timerNote').textContent = run.pose.name + ' · บันทึกแล้ว ' + credit(run.pose);
       $('timer').className = 'rest';
       $('stop').textContent = 'ข้ามเวลาพัก';
     }
@@ -441,11 +524,11 @@ function tick() {
   const finished = run;
   run = null;
   letSleep();
-  if (!finished.skipped) ensureCue(finished.sec + finished.rest);
+  if (!finished.skipped && (finished.sec || finished.rest)) ensureCue(finished.sec + finished.rest);
   $('timerName').textContent = finished.rest ? finished.pose.name + ' · พักครบแล้ว' : finished.pose.name;
   $('stop').hidden = false;
   $('count').textContent = finished.rest ? 'พร้อม' : 'ครบ';
-  $('timerNote').textContent = `+${finished.sec} วินาที · ${goalText(finished.pose, sumSec(weekLog().filter(e => e.pose === finished.pose.id)))}`;
+  $('timerNote').textContent = `${credit(finished.pose)} · ${goalText(finished.pose, progress(finished.pose, weekLog()))}`;
   $('timer').className = 'done';
   $('again').hidden = false;
   $('again').onclick = () => startTimer(finished.pose);
