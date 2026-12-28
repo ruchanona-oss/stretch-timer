@@ -1,5 +1,5 @@
 // Serve from cache so the app opens offline; refresh the cache in the background for next launch.
-const CACHE = 'stretch-timer-v2';
+const CACHE = 'stretch-timer-v3';
 const FILES = ['./', 'index.html', 'manifest.webmanifest', 'icon-180.png', 'icon-512.png'];
 
 self.addEventListener('install', e => {

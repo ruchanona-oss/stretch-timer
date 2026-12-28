@@ -86,6 +86,8 @@
   <div class="total" id="summary"></div>
   <ul id="poses"></ul>
   <button class="add" id="addPose">+ เพิ่มท่า</button>
+  <button id="testSound" style="color:var(--accent);margin-top:10px">♫ ทดสอบเสียง</button>
+  <div class="muted" role="status" id="soundStatus"></div>
 </main>
 
 <dialog id="poseDialog">
@@ -106,6 +108,7 @@
   <div id="timerName"></div>
   <div id="count"></div>
   <div id="timerNote"></div>
+  <div id="soundError" role="status"></div>
   <div class="actions">
     <button id="again">อีกเซท</button>
     <button id="stop"></button>
@@ -260,11 +263,63 @@ function beep() {
   }
 }
 
-function startTimer(pose) {
-  // iOS only allows sound if the audio context is unlocked inside a tap.
-  const Ctx = window.AudioContext || window.webkitAudioContext;
-  if (Ctx) { audio = audio || new Ctx(); audio.resume().catch(() => {}); }
+// Start the media element directly in the tap handler. The start cue and
+// final beeps share a timeline, so the alarm needs no second play gesture.
+function alarmFile(seconds) {
+  const rate = 8000, size = rate * (seconds + 1.2) | 0;
+  const bytes = new Uint8Array(44 + size);
+  const header = new DataView(bytes.buffer);
+  const word = (i, v) => header.setUint16(i, v, true);
+  const long = (i, v) => header.setUint32(i, v, true);
+  const label = (i, text) => bytes.set(new TextEncoder().encode(text), i);
+  label(0, 'RIFF'); long(4, 36 + size); label(8, 'WAVEfmt ');
+  long(16,16); word(20,1); word(22,1); long(24,rate); long(28,rate);
+  word(32,1); word(34,8); label(36,'data'); long(40,size);
+  bytes.fill(128,44);
+  function tone(start, hz, duration, level) {
+    for (let i=0; i<duration*rate; i++) {
+      const edge = Math.min(1, i/60, (duration*rate-i)/140);
+      bytes[44+Math.round(start*rate)+i] = Math.round(128 + level * edge * Math.sin(2*Math.PI*hz*i/rate));
+    }
+  }
+  if (seconds) tone(0, 620, .09, 55);
+  for (let i=0; i<3; i++) tone(seconds+i*.4, 940, .28, 108);
+  return URL.createObjectURL(new Blob([bytes],{type:'audio/wav'}));
+}
+let track;
+function silence() {
+  if (!track) return;
+  const old = track;
+  track = null;
+  old.pause();
+  URL.revokeObjectURL(old.src);
+}
+function playAlarm(seconds) {
+  silence();
+  $('soundError').textContent = $('soundStatus').textContent = '';
+  try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch {}
+  try {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (Ctx) { audio = audio || new Ctx(); audio.resume().catch(() => {}); }
+  } catch { audio = null; }
+  function fallback() {
+    silence();
+    const message = 'เล่นเสียงหลักไม่ได้ ลองเพิ่มเสียงและปิดโหมดเงียบ';
+    $('soundError').textContent = $('soundStatus').textContent = message;
+    if (!seconds) beep();
+  }
+  try {
+    const current = track = new Audio(alarmFile(seconds));
+    current.onended = () => { if (track === current) silence(); };
+    current.onerror = () => { if (track === current) fallback(); };
+    current.play().catch(() => { if (track === current) fallback(); });
+  } catch { fallback(); }
+}
+$('testSound').onclick = () => { if (!run) playAlarm(0); };
 
+function startTimer(pose) {
+  playAlarm(pose.sec);
+  document.querySelector('main').inert = true;
   clearInterval(ticker);
   run = { pose, sec: pose.sec, endAt: Date.now() + pose.sec * 1000 };
   $('timerName').textContent = pose.name;
@@ -291,7 +346,10 @@ function tick() {
   const finished = run;
   run = null;
   letSleep();
-  beep();
+  if (!track || track.paused || track.currentTime < finished.sec - .5) {
+    silence();
+    beep();
+  }
   render();
   $('count').textContent = 'ครบ';
   $('timerNote').textContent = `+${finished.sec} วินาที · ${goalText(finished.pose, sumSec(weekLog().filter(e => e.pose === finished.pose.id)))}`;
@@ -302,6 +360,8 @@ function tick() {
 }
 
 $('stop').onclick = () => {
+  if (run) silence();
+  document.querySelector('main').inert = false;
   clearInterval(ticker);
   run = null;
   letSleep();
