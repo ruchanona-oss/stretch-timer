@@ -244,14 +244,19 @@ function drawWeek() {
 
 function render() {
   const week = weekLog();
-  const totalOf = pose => progress(pose, week);
-  const poses = state.poses.filter(p => isStrength(p) === strength);
+  // Sort only the displayed rows. Equal fractions keep their saved order.
+  const poses = state.poses.filter(p => isStrength(p) === strength)
+    .map(pose => {
+      const total = progress(pose, week);
+      return { pose, total, fraction: Math.min(1, total / target(pose)) };
+    })
+    .sort((a, b) => a.fraction - b.fraction);
   document.body.setAttribute('data-mode', strength ? 'strength' : 'stretch');
   $('stretchTab').setAttribute('aria-pressed', String(!strength));
   $('strengthTab').setAttribute('aria-pressed', String(strength));
 
   drawWeek();
-  const reached = poses.filter(p => totalOf(p) >= target(p)).length;
+  const reached = poses.filter(row => row.fraction === 1).length;
   $('summary').textContent = `ครบเป้า ${reached}/${poses.length} ท่า`;
   $('summary').hidden = !poses.length;
 
@@ -263,8 +268,7 @@ function render() {
     li.textContent = 'ยังไม่มีท่า กดเพิ่มท่าแรกได้เลย';
     list.append(li);
   }
-  for (const pose of poses) {
-    const total = totalOf(pose);
+  for (const { pose, total, fraction } of poses) {
     const li = document.createElement('li');
 
     const info = document.createElement('button');
@@ -280,7 +284,7 @@ function render() {
     const bar = document.createElement('span');
     bar.className = 'bar';
     const fill = document.createElement('span');
-    fill.style.width = Math.min(100, total / target(pose) * 100) + '%';
+    fill.style.width = fraction * 100 + '%';
     bar.append(fill);
     const perSet = document.createElement('span');
     perSet.className = 'muted';
