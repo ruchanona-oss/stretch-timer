@@ -102,6 +102,10 @@
     body { --pink:#ff94bd; --green:#5cc998; }
   }
   body[data-mode="stretch"] { --accent:var(--pink); }
+  #range { display:grid; grid-template-columns:repeat(7,1fr); gap:2px; height:12px;
+    border-radius:999px; overflow:hidden; background:var(--bg); }
+  #range span { background:var(--line); }
+  #range .elapsed { background:var(--accent); }
   .tabs { display:flex; gap:8px; margin:14px 0 18px; }
   .tabs button { flex:1; color:var(--tab); background:var(--card); border:1px solid var(--tab); }
   #stretchTab { --tab:var(--pink); }
@@ -116,7 +120,7 @@
 </head>
 <body>
 <main>
-  <div class="muted" id="range"></div>
+  <div id="range" role="progressbar" aria-label="วันในสัปดาห์" aria-valuemin="0" aria-valuemax="7"></div>
   <div class="tabs" role="group" aria-label="ประเภทการฝึก">
     <button id="stretchTab">Stretch</button>
     <button id="strengthTab">Strength</button>
@@ -219,8 +223,26 @@ const goalText = (pose, total) => isStrength(pose)
   ? `ครบเป้า ${pose.goalSec / 60} นาทีแล้ว`
   : `เหลืออีก ${clock(pose.goalSec - total)}`;
 
+let dayTimer;
+function drawWeek() {
+  const now = new Date();
+  const day = (now.getDay() + 6) % 7 + 1;
+  const bar = $('range');
+  bar.setAttribute('aria-valuenow', day);
+  bar.setAttribute('aria-valuetext', 'วันที่ ' + day + ' จาก 7 วัน');
+  bar.replaceChildren();
+  for (let i = 1; i <= 7; i++) {
+    const segment = document.createElement('span');
+    if (i <= day) segment.className = 'elapsed';
+    bar.append(segment);
+  }
+  // Local midnight, including days when the time zone offset changes.
+  const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  clearTimeout(dayTimer);
+  dayTimer = setTimeout(render, tomorrow.getTime() - now.getTime() + 50);
+}
+
 function render() {
-  const [start, end] = weekBounds();
   const week = weekLog();
   const totalOf = pose => progress(pose, week);
   const poses = state.poses.filter(p => isStrength(p) === strength);
@@ -228,10 +250,7 @@ function render() {
   $('stretchTab').setAttribute('aria-pressed', String(!strength));
   $('strengthTab').setAttribute('aria-pressed', String(strength));
 
-  const sunday = new Date(end);
-  sunday.setDate(sunday.getDate() - 1);
-  const day = d => d.toLocaleDateString('th-TH', { weekday: 'short', day: 'numeric', month: 'short' });
-  $('range').textContent = `${day(start)} – ${day(sunday)}`;
+  drawWeek();
   const reached = poses.filter(p => totalOf(p) >= target(p)).length;
   $('summary').textContent = `ครบเป้า ${reached}/${poses.length} ท่า`;
   $('summary').hidden = !poses.length;
