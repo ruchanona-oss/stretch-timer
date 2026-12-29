@@ -47,10 +47,12 @@
   .bar span { display: block; height: 100%; background: var(--accent); }
   ul { list-style: none; margin: 20px 0 16px; padding: 0; }
   li {
-    display: flex; align-items: center; gap: 8px; background: var(--card);
+    display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: 2px 8px; background: var(--card);
     border-radius: 16px; padding: 12px 14px 12px 0; margin-bottom: 10px;
   }
-  .pose { flex: 1; min-width: 0; text-align: left; font-weight: 400; padding: 4px 0 4px 16px; }
+  .reset-week { color:var(--muted); padding:0 6px; font-size:13px; font-weight:500; }
+  .reset-week:disabled { opacity:.45; cursor:default; }
+  .pose { grid-row:1 / 3; min-width: 0; text-align: left; font-weight: 400; padding: 4px 0 4px 16px; }
   .pose strong { display: block; overflow-wrap: anywhere; }
   .empty { text-align: center; color: var(--muted); padding: 24px 0; }
   .add { width: 100%; border: 1.5px dashed var(--line); color: var(--accent); min-height: 52px; }
@@ -209,7 +211,7 @@ function weekBounds(now = new Date()) {
 
 function weekLog() {
   const [start, end] = weekBounds();
-  return state.log.filter(e => e.at >= start.getTime() && e.at < end.getTime());
+  return state.log.filter(e => !e.weekReset && e.at >= start.getTime() && e.at < end.getTime());
 }
 const sumSec = entries => entries.reduce((sum, e) => sum + e.sec, 0);
 function progress(p, entries) {
@@ -298,7 +300,23 @@ function render() {
     go.setAttribute('aria-label', `เริ่ม ${pose.name}`);
     go.onclick = () => startTimer(pose);
 
-    li.append(info, go);
+    const reset = document.createElement('button');
+    reset.className = 'reset-week';
+    reset.textContent = 'รีเซ็ต';
+    reset.disabled = total === 0;
+    reset.setAttribute('aria-label', `รีเซ็ตยอดสัปดาห์นี้ของ ${pose.name}`);
+    reset.onclick = () => {
+      if (run || !total) return;
+      const amount = isStrength(pose) ? total + ' เซ็ต' : clock(total) + ' นาที';
+      if (!confirm(`รีเซ็ตยอด “${pose.name}” สัปดาห์นี้จาก ${amount} เป็น 0 ใช่ไหม?\nเป้าหมายและประวัติยังอยู่`)) return;
+      // Keep recorded sets intact and exclude only those displayed at reset.
+      for (const entry of week) {
+        if (entry.pose === pose.id) entry.weekReset = true;
+      }
+      save();
+      render();
+    };
+    li.append(info, go, reset);
     list.append(li);
   }
 }
