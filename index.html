@@ -99,18 +99,23 @@
   #timer.done #count { font-size:min(32vw,125px); }
   #timerNote { overflow-wrap:anywhere; max-height:15vh; overflow:auto; }
   #timerName { max-height:24vh; overflow:auto; }
-  body { --pink:#b62965; --green:#1f7a55; }
+  body { --pink:#b62965; --green:#1f7a55; --blue:#036fa8; }
   @media (prefers-color-scheme:dark) {
-    body { --pink:#ff94bd; --green:#5cc998; }
+    body { --pink:#ff94bd; --green:#5cc998; --blue:#75cfff; }
   }
   body[data-mode="stretch"] { --accent:var(--pink); }
+  body[data-mode="warmup"] { --accent:var(--blue); --on-accent:#fff; }
+  @media (prefers-color-scheme:dark) {
+    body[data-mode="warmup"] { --on-accent:#082334; }
+  }
   #range { display:grid; grid-template-columns:repeat(7,1fr); gap:2px; height:12px;
     border-radius:999px; overflow:hidden; background:var(--bg); }
   #range span { background:var(--line); }
   #range .elapsed { background:var(--accent); }
   .tabs { display:flex; gap:8px; margin:14px 0 18px; }
-  .tabs button { flex:1; color:var(--tab); background:var(--card); border:1px solid var(--tab); }
+  .tabs button { flex:1; min-width:0; padding:0 3px; white-space:nowrap; font-size:clamp(14px,4.3vw,17px); color:var(--tab); background:var(--card); border:1px solid var(--tab); }
   #stretchTab { --tab:var(--pink); }
+  #warmupTab { --tab:var(--blue); }
   #strengthTab { --tab:var(--green); }
   .tabs button[aria-pressed="true"] { color:var(--on-accent); background:var(--tab); }
   select { width:100%; margin:6px 0 0; padding:10px; font:inherit; font-size:17px; color:var(--text);
@@ -126,6 +131,7 @@
   <div class="tabs" role="group" aria-label="ประเภทการฝึก">
     <button id="stretchTab">Stretch</button>
     <button id="strengthTab">Strength</button>
+    <button id="warmupTab">Warm Up</button>
   </div>
   <div class="total" id="summary"></div>
   <ul id="poses"></ul>
@@ -183,19 +189,21 @@ const state = Object.assign(
   JSON.parse(localStorage.getItem(KEY) || '{}')
 );
 // Data saved before goals were per pose had one shared goal.
-const isStrength = p => p.kind === 'strength';
-const target = p => isStrength(p) ? p.goalSets : p.goalSec;
-for (const p of state.poses) if (!isStrength(p)) p.goalSec ??= state.goalSec ?? 300;
-let strength = state.activeTab === 'strength';
-function chooseTab(value) {
-  if (run) return;
-  strength = value;
-  state.activeTab = value ? 'strength' : 'stretch';
-  save();
-  render();
+const tabs = ['stretch', 'strength', 'warmup'];
+const category = p => p.kind ?? 'stretch';
+const countsSets = p => category(p) !== 'stretch';
+const setTab = () => state.activeTab !== 'stretch';
+const target = p => countsSets(p) ? p.goalSets : p.goalSec;
+for (const p of state.poses) if (!countsSets(p)) p.goalSec ??= state.goalSec ?? 300;
+if (!tabs.includes(state.activeTab)) state.activeTab = 'stretch';
+for (const tab of tabs) {
+  $(tab + 'Tab').onclick = () => {
+    if (run) return;
+    state.activeTab = tab;
+    save();
+    render();
+  };
 }
-$('stretchTab').onclick = () => chooseTab(false);
-$('strengthTab').onclick = () => chooseTab(true);
 delete state.goalSec;
 const save = () => localStorage.setItem(KEY, JSON.stringify(state));
 
@@ -216,10 +224,10 @@ function weekLog() {
 const sumSec = entries => entries.reduce((sum, e) => sum + e.sec, 0);
 function progress(p, entries) {
   const logs = entries.filter(e => e.pose === p.id);
-  return isStrength(p) ? logs.length : sumSec(logs);
+  return countsSets(p) ? logs.length : sumSec(logs);
 }
-const credit = p => isStrength(p) ? '+1 เซ็ต' : '+' + p.sec + ' วินาที';
-const goalText = (pose, total) => isStrength(pose)
+const credit = p => countsSets(p) ? '+1 เซ็ต' : '+' + p.sec + ' วินาที';
+const goalText = (pose, total) => countsSets(pose)
   ? (total >= pose.goalSets ? 'ครบเป้าแล้ว' : 'เหลืออีก ' + (pose.goalSets-total) + ' เซ็ต')
   : total >= pose.goalSec
   ? `ครบเป้า ${pose.goalSec / 60} นาทีแล้ว`
@@ -247,16 +255,16 @@ function drawWeek() {
 function render() {
   const week = weekLog();
   // Sort only the displayed rows. Equal fractions keep their saved order.
-  const poses = state.poses.filter(p => isStrength(p) === strength)
+  const poses = state.poses.filter(p => category(p) === state.activeTab)
     .map(pose => {
       const total = progress(pose, week);
       return { pose, total, fraction: Math.min(1, total / target(pose)) };
     })
     .sort((a, b) => a.fraction - b.fraction);
-  document.body.setAttribute('data-mode', strength ? 'strength' : 'stretch');
-  $('stretchTab').setAttribute('aria-pressed', String(!strength));
-  $('strengthTab').setAttribute('aria-pressed', String(strength));
-
+  document.body.setAttribute('data-mode', state.activeTab);
+  for (const tab of tabs) {
+    $(tab + 'Tab').setAttribute('aria-pressed', String(state.activeTab === tab));
+  }
   drawWeek();
   const reached = poses.filter(row => row.fraction === 1).length;
   $('summary').textContent = `ครบเป้า ${reached}/${poses.length} ท่า`;
@@ -280,7 +288,7 @@ function render() {
     name.textContent = pose.name;
     const detail = document.createElement('span');
     detail.className = 'muted';
-    detail.textContent = strength
+    detail.textContent = setTab()
       ? `${total} / ${pose.goalSets} เซ็ต · ${goalText(pose, total)}`
       : `${clock(total)} / ${clock(pose.goalSec)} · ${goalText(pose, total)}`;
     const bar = document.createElement('span');
@@ -307,7 +315,7 @@ function render() {
     reset.setAttribute('aria-label', `รีเซ็ตยอดสัปดาห์นี้ของ ${pose.name}`);
     reset.onclick = () => {
       if (run || !total) return;
-      const amount = isStrength(pose) ? total + ' เซ็ต' : clock(total) + ' นาที';
+      const amount = countsSets(pose) ? total + ' เซ็ต' : clock(total) + ' นาที';
       if (!confirm(`รีเซ็ตยอด “${pose.name}” สัปดาห์นี้จาก ${amount} เป็น 0 ใช่ไหม?\nเป้าหมายและประวัติยังอยู่`)) return;
       // Keep recorded sets intact and exclude only those displayed at reset.
       for (const entry of week) {
@@ -324,7 +332,7 @@ function render() {
 /* ---- editing ---- */
 let editing = null;
 function syncMode() {
-  const manual = strength && $('setMode').value === 'manual';
+  const manual = setTab() && $('setMode').value === 'manual';
   $('timeLabel').hidden = manual;
   $('poseSec').disabled = manual;
 }
@@ -333,11 +341,11 @@ function openPose(pose) {
   editing = pose;
   $('poseTitle').textContent = pose ? 'แก้ไขท่า' : 'เพิ่มท่า';
   $('poseName').value = pose ? pose.name : '';
-  $('modeLabel').hidden = !strength;
-  $('setMode').value = strength ? pose?.mode ?? 'manual' : 'timed';
+  $('modeLabel').hidden = !setTab();
+  $('setMode').value = setTab() ? pose?.mode ?? 'manual' : 'timed';
   $('poseSec').value = pose?.sec || 35;
-  $('goalLabel').textContent = strength ? 'เป้าต่อสัปดาห์ (เซ็ต)' : 'เป้าต่อสัปดาห์ (นาที)';
-  $('poseGoal').value = strength ? pose?.goalSets ?? 3 : pose ? pose.goalSec / 60 : 5;
+  $('goalLabel').textContent = setTab() ? 'เป้าต่อสัปดาห์ (เซ็ต)' : 'เป้าต่อสัปดาห์ (นาที)';
+  $('poseGoal').value = setTab() ? pose?.goalSets ?? 3 : pose ? pose.goalSec / 60 : 5;
   syncMode();
   $('deletePose').hidden = !pose;
   $('poseDialog').showModal();
@@ -347,10 +355,10 @@ $('poseForm').onsubmit = e => {
   e.preventDefault();
   const name = $('poseName').value.trim();
   if (!name) return $('poseName').focus();
-  const mode = strength ? $('setMode').value : 'timed';
+  const mode = setTab() ? $('setMode').value : 'timed';
   const sec = mode === 'manual' ? 0 : Number($('poseSec').value);
   const goal = Number($('poseGoal').value);
-  const fields = strength ? { name, kind:'strength', mode, sec, goalSets:goal }
+  const fields = setTab() ? { name, kind:state.activeTab, mode, sec, goalSets:goal }
                           : { name, sec, goalSec:goal*60 };
   if (editing) Object.assign(editing, fields);
   else state.poses.push({ id:crypto.randomUUID(), ...fields });
