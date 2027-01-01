@@ -123,6 +123,9 @@
   #timer.manual #count { font-size:min(24vw,105px); color:var(--accent); margin:14px 0; }
   #timer .actions #finishSet { border:none; }
   dialog { max-height:80dvh; overflow:auto; margin:auto; }
+  .summary-row { display:flex; align-items:center; justify-content:space-between; gap:6px; }
+  #newRound { font-size:15px; padding:0 6px; color:var(--accent); }
+  @media(max-width:360px) { .summary-row .total { font-size:22px; } }
 </style>
 </head>
 <body>
@@ -133,7 +136,10 @@
     <button id="strengthTab">Strength</button>
     <button id="warmupTab">Warm Up</button>
   </div>
-  <div class="total" id="summary"></div>
+  <div class="summary-row">
+    <div class="total" id="summary"></div>
+    <button hidden id="newRound">เริ่มรอบใหม่</button>
+  </div>
   <ul id="poses"></ul>
   <button class="add" id="addPose">+ เพิ่มท่า</button>
   <button id="testSound" style="color:var(--accent);margin-top:10px">♫ ทดสอบเสียง</button>
@@ -192,6 +198,7 @@ const state = Object.assign(
 const tabs = ['stretch', 'strength', 'warmup'];
 const category = p => p.kind ?? 'stretch';
 const countsSets = p => category(p) !== 'stretch';
+const warmingUp = () => state.activeTab === 'warmup';
 const setTab = () => state.activeTab !== 'stretch';
 const target = p => countsSets(p) ? p.goalSets : p.goalSec;
 for (const p of state.poses) if (!countsSets(p)) p.goalSec ??= state.goalSec ?? 300;
@@ -200,6 +207,7 @@ for (const tab of tabs) {
   $(tab + 'Tab').onclick = () => {
     if (run) return;
     state.activeTab = tab;
+    restoreRest();
     save();
     render();
   };
@@ -217,7 +225,34 @@ function weekBounds(now = new Date()) {
   return [start, end];
 }
 
-function weekLog() {
+// Install once on this device. Edits and deletions must survive future loads.
+if (!state.phaseOneInstalled) {
+  const phaseOne = [
+    ['Jumping Jack', 60],
+    ['Arm Circles', 30],
+    ['Scapular Push-up', 30],
+    ['Thoracic Rotation', 30],
+    ['Wrist Circles', 30],
+    ['Finger Tendon Glides', 30],
+    ['Cossack Squat', 30],
+    ["World's Greatest Stretch", 60]
+  ];
+  const key = name => name.toLowerCase().replace(/[’'\s-]/g, '');
+  const existing = new Set(state.poses.filter(p => p.kind === 'warmup').map(p => key(p.name)));
+  for (const [name, sec] of phaseOne) {
+    if (!existing.has(key(name))) {
+      state.poses.push({ id:crypto.randomUUID(), kind:'warmup', mode:'timed', name, sec, goalSets:1 });
+    }
+  }
+  state.phaseOneInstalled = true;
+  state.warmupSince = weekBounds()[0].getTime();
+  save();
+}
+
+function currentLog() {
+  if (warmingUp()) {
+    return state.log.filter(e => !e.weekReset && !e.roundReset && e.at >= state.warmupSince);
+  }
   const [start, end] = weekBounds();
   return state.log.filter(e => !e.weekReset && e.at >= start.getTime() && e.at < end.getTime());
 }
@@ -253,7 +288,7 @@ function drawWeek() {
 }
 
 function render() {
-  const week = weekLog();
+  const week = currentLog();
   // Sort only the displayed rows. Equal fractions keep their saved order.
   const poses = state.poses.filter(p => category(p) === state.activeTab)
     .map(pose => {
@@ -269,6 +304,14 @@ function render() {
   const reached = poses.filter(row => row.fraction === 1).length;
   $('summary').textContent = `ครบเป้า ${reached}/${poses.length} ท่า`;
   $('summary').hidden = !poses.length;
+  $('newRound').hidden = !warmingUp() || !poses.some(row => row.total > 0);
+  $('newRound').onclick = () => {
+    if (run || !warmingUp() || !confirm('เริ่มรอบใหม่และรีเซ็ตยอดทุกท่าใน Warm Up ใช่ไหม?')) return;
+    const ids = new Set(poses.map(row => row.pose.id));
+    for (const entry of week) if (ids.has(entry.pose)) entry.roundReset = true;
+    save();
+    render();
+  };
 
   const list = $('poses');
   list.replaceChildren();
@@ -312,11 +355,11 @@ function render() {
     reset.className = 'reset-week';
     reset.textContent = 'รีเซ็ต';
     reset.disabled = total === 0;
-    reset.setAttribute('aria-label', `รีเซ็ตยอดสัปดาห์นี้ของ ${pose.name}`);
+    reset.setAttribute('aria-label', `รีเซ็ตยอด${warmingUp() ? "รอบนี้" : "สัปดาห์นี้"}ของ ${pose.name}`);
     reset.onclick = () => {
       if (run || !total) return;
       const amount = countsSets(pose) ? total + ' เซ็ต' : clock(total) + ' นาที';
-      if (!confirm(`รีเซ็ตยอด “${pose.name}” สัปดาห์นี้จาก ${amount} เป็น 0 ใช่ไหม?\nเป้าหมายและประวัติยังอยู่`)) return;
+      if (!confirm(`รีเซ็ตยอด “${pose.name}” ${warmingUp() ? "รอบนี้" : "สัปดาห์นี้"}จาก ${amount} เป็น 0 ใช่ไหม?\nเป้าหมายและประวัติยังอยู่`)) return;
       // Keep recorded sets intact and exclude only those displayed at reset.
       for (const entry of week) {
         if (entry.pose === pose.id) entry.weekReset = true;
@@ -344,8 +387,8 @@ function openPose(pose) {
   $('modeLabel').hidden = !setTab();
   $('setMode').value = setTab() ? pose?.mode ?? 'manual' : 'timed';
   $('poseSec').value = pose?.sec || 35;
-  $('goalLabel').textContent = setTab() ? 'เป้าต่อสัปดาห์ (เซ็ต)' : 'เป้าต่อสัปดาห์ (นาที)';
-  $('poseGoal').value = setTab() ? pose?.goalSets ?? 3 : pose ? pose.goalSec / 60 : 5;
+  $('goalLabel').textContent = warmingUp() ? 'เป้าหมาย (เซ็ต)' : setTab() ? 'เป้าต่อสัปดาห์ (เซ็ต)' : 'เป้าต่อสัปดาห์ (นาที)';
+  $('poseGoal').value = setTab() ? pose?.goalSets ?? (warmingUp() ? 1 : 3) : pose ? pose.goalSec / 60 : 5;
   syncMode();
   $('deletePose').hidden = !pose;
   $('poseDialog').showModal();
@@ -377,7 +420,12 @@ $('deletePose').onclick = () => {
 document.querySelectorAll('[data-close]').forEach(b => b.onclick = () => b.closest('dialog').close());
 
 /* ---- rest picker ---- */
-const initialRest = state.restSec ?? 30;
+function restoreRest() {
+  const seconds = warmingUp() ? state.warmupRestSec ?? 0 : state.restSec ?? 30;
+  $('minutes').scrollTop = Math.floor(seconds / 60) * rowHeight;
+  $('seconds').scrollTop = (seconds % 60) * rowHeight;
+  readRest();
+}
 const rowHeight = 44;
 function dialValue(wheel) {
   return Math.max(0, Math.min(59, Math.round(wheel.scrollTop / rowHeight)));
@@ -388,7 +436,8 @@ function readRest() {
   $('minutes').setAttribute('aria-valuenow', m);
   $('seconds').setAttribute('aria-valuenow', s);
   $('restValue').textContent = value ? clock(value) : 'ไม่พัก';
-  if (state.restSec !== value) { state.restSec = value; save(); }
+  const field = warmingUp() ? 'warmupRestSec' : 'restSec';
+  if (state[field] !== value) { state[field] = value; save(); }
   return value;
 }
 function setupWheel(wheel, initial) {
@@ -410,9 +459,9 @@ function setupWheel(wheel, initial) {
     readRest();
   };
 }
-setupWheel($('minutes'), Math.floor(initialRest/60));
-setupWheel($('seconds'), initialRest%60);
-readRest();
+setupWheel($('minutes'), 0);
+setupWheel($('seconds'), 0);
+restoreRest();
 
 /* ---- timer ---- */
 let run = null, ticker = null, audio = null, wakeLock = null;
@@ -526,8 +575,8 @@ function startTimer(pose) {
   $('timer').hidden = false;
   keepAwake();
   if (manual) {
-    $('count').textContent = 'เซ็ต ' + (progress(pose, weekLog()) + 1);
-    $('timerNote').textContent = 'เป้าสัปดาห์นี้ ' + pose.goalSets + ' เซ็ต';
+    $('count').textContent = 'เซ็ต ' + (progress(pose, currentLog()) + 1);
+    $('timerNote').textContent = (warmingUp() ? 'เป้าหมาย ' : 'เป้าสัปดาห์นี้ ') + pose.goalSets + ' เซ็ต';
     return;
   }
   ticker = setInterval(tick, 100);
@@ -577,7 +626,7 @@ function tick() {
   $('timerName').textContent = finished.rest ? finished.pose.name + ' · พักครบแล้ว' : finished.pose.name;
   $('stop').hidden = false;
   $('count').textContent = finished.rest ? 'พร้อม' : 'ครบ';
-  $('timerNote').textContent = `${credit(finished.pose)} · ${goalText(finished.pose, progress(finished.pose, weekLog()))}`;
+  $('timerNote').textContent = `${credit(finished.pose)} · ${goalText(finished.pose, progress(finished.pose, currentLog()))}`;
   $('timer').className = 'done';
   $('again').hidden = false;
   $('again').onclick = () => startTimer(finished.pose);
