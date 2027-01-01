@@ -228,7 +228,7 @@ function weekBounds(now = new Date()) {
 // Install once on this device. Edits and deletions must survive future loads.
 if (!state.phaseOneInstalled) {
   const phaseOne = [
-    ['Jumping Jack', 60],
+    ['March in Place', 60],
     ['Arm Circles', 30],
     ['Scapular Push-up', 30],
     ['Thoracic Rotation', 30],
@@ -246,6 +246,17 @@ if (!state.phaseOneInstalled) {
   }
   state.phaseOneInstalled = true;
   state.warmupSince = weekBounds()[0].getTime();
+  save();
+}
+
+// Update the old warm-up once, preserving its timing, goal, ID and logs.
+if (!state.marchUpdated) {
+  const warmups = state.poses.filter(p => p.kind === 'warmup');
+  const jack = warmups.find(p => p.name === 'Jumping Jack');
+  if (jack && !warmups.some(p => p.name.trim().toLowerCase() === 'march in place')) {
+    jack.name = 'March in Place';
+  }
+  state.marchUpdated = true;
   save();
 }
 
